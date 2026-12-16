@@ -52,6 +52,22 @@ VLLM_PROFILE_REPOS = {
                    # 0.74 × 121.7 GiB ≈ 90 GiB: 70.3 weights + ~19 for KV cache (FP8, ~1M tokens), activations, graphs
                    "gpu_memory_utilization": 0.74},
     },
+    "RadixArk/Qwen4-35B-A3B-NVFP4": {
+        "profile": "qwen4_sglang",
+        "architectures": {"Qwen4MoeForConditionalGeneration"},
+        "resident_gb": 50.0,
+        "note": "Served by SGLang (lmsysorg/sglang:qwen4) with DFlash2 speculative decoding on DGX Spark",
+        "params": {
+            "enable_tool_calling": True,
+            "tool_call_parser": "qwen3_coder",
+            "reasoning_parser": "qwen3",
+            "max_num_seqs": 8,
+            "kv_cache_dtype": "fp8",
+            "max_model_len": 262144,
+            "load_timeout_s": 1800,
+            "gpu_memory_utilization": 0.65,
+        },
+    },
 }
 
 BYTES_PER_PARAM = {

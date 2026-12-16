@@ -46,6 +46,7 @@ HOST_DATA = os.environ.get("SAH_HOST_DATA_ROOT", "/srv/spark-ai-hub")
 PROJECT = os.environ.get("SAH_COMPOSE_PROJECT", "spark-ai-hub")
 ENGINE_NETWORK = os.environ.get("SAH_ENGINE_NETWORK", f"{PROJECT}_engines")
 IMAGES = {
+    "sglang_qwen4": os.environ.get("SAH_SGLANG_QWEN4_IMAGE", "lmsysorg/sglang:qwen4"),
     "vllm": os.environ.get("SAH_VLLM_IMAGE", "nvcr.io/nvidia/vllm:26.09-py3"),
     # Community DGX Spark build with the b12x kernels (Qwen3.8-Flash-Next FP4); pinned by digest (nightly-20261026).
     "vllm_b12x": os.environ.get("SAH_VLLM_B12X_IMAGE", "eugr/spark-vllm-b12x@sha256:57c24fc397c66d4d28a7d0d5f1d792934fd01a70f4574cff6315fb7bc329d5cb"),
@@ -105,6 +106,22 @@ VLLM_PROFILES: dict[str, dict] = {
                  "--no-enable-flashinfer-autotune", "--mm-encoder-tp-mode", "data",
                  "--compilation-config", '{"pass_config":{"fuse_act_quant":true}}'],
     },
+    "qwen4_sglang": {
+        "image": "sglang_qwen4",
+        "backend": "sglang",
+        "environment": {
+            "TRITON_CACHE_DIR": "/root/.cache/triton",
+        },
+        "args": [
+            "--kv-cache-dtype", "fp8_e4m3",
+            "--speculative-algorithm", "DFLASH",
+            "--speculative-draft-model-path", "/models/hf/models--RadixArk--Qwen4-35B-A3B-Dflash2/snapshots/cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7",
+            "--speculative-draft-kv-cache-dtype", "bf16",
+            "--speculative-num-draft-tokens", "16",
+            "--trust-remote-code",
+        ],
+    },
+
 }
 
 
@@ -136,7 +153,7 @@ class VllmStart(BaseModel):
     enforce_eager: bool = False
     speculative_tokens: int = Field(default=0, ge=0, le=4)  # MTP speculative decoding (models with MTP heads)
     task: Literal["generate", "embed"] = "generate"
-    profile: Literal["qwen38_flash_next"] | None = None
+    profile: Literal["qwen38_flash_next", "qwen4_sglang"] | None = None
     rope_scaling: RopeScaling | None = None
 
     @field_validator("model_path")
@@ -198,6 +215,22 @@ def vllm_spec(p: VllmStart) -> dict:
         cmd += ["--speculative-config", json.dumps({"method": "mtp", "num_speculative_tokens": p.speculative_tokens})]
     if p.task == "embed":
         cmd += ["--runner", "pooling"]
+    if prof.get("backend") == "sglang":
+        cmd = [
+            "python3", "-m", "sglang.launch_server",
+            "--model-path", p.model_path,
+            "--host", "0.0.0.0", "--port", "8000",
+            "--served-model-name", p.served_model_name,
+            "--context-length", str(p.max_model_len),
+            "--mem-fraction-static", f"{p.gpu_memory_utilization:.3f}",
+            "--max-running-requests", str(p.max_num_seqs),
+        ]
+        if p.trust_remote_code:
+            cmd += ["--trust-remote-code"]
+        if p.enable_tool_calling:
+            cmd += ["--tool-call-parser", "qwen4"]
+        if p.reasoning_parser:
+            cmd += ["--reasoning-parser", "qwen4"]
     env = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "VLLM_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1"}
     if p.rope_scaling:
         rope = p.rope_scaling.model_dump(exclude_none=True, exclude={"in_text_config"})
